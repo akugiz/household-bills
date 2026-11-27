@@ -51,17 +51,18 @@ class HouseholdBillsCard extends HTMLElement {
   summary(title,amounts,details=new Map()){
     return '<section><h3>'+title+'</h3>'+Array.from(amounts,([name,cents])=>'<div class="line"><span>'+escapeBills(name)+(details.get(name)||[]).map(line=>'<small>'+escapeBills(line)+'</small>').join('')+'</span><strong>'+euroBills(cents)+'</strong></div>').join('')+'</section>';
   }
-  billTypes(){
+  billTypes(includeRemoved=false){
+    const removed=new Map(Object.entries(this.data.removed_types || {}));
     const keys=new Set(['Electricity','Internet','Waste','Printers','Server','Other','Re-turn',
-      ...Object.keys(this.data.bill_types || {}),...Object.values(this.data.bills).map(b=>b.category)]);
+      ...removed.keys(),...Object.keys(this.data.bill_types || {}),...Object.values(this.data.bills).map(b=>b.category)]);
     const labels=new Map(Object.entries(this.data.bill_types || {}));
-    return new Map(Array.from(keys,key=>[key,labels.get(key) || key]));
+    return new Map([...keys].filter(key=>includeRemoved || !removed.has(key)).map(key=>[key,labels.get(key) || removed.get(key) || key]));
   }
   typeRow(key,label){
-    return `<label>Bill type name<input required maxlength="80" data-type-key="${escapeBills(key)}" value="${escapeBills(label)}"></label>`;
+    return `<div class="type-row"><label>Bill type name<input required maxlength="80" data-type-key="${escapeBills(key)}" value="${escapeBills(label)}"></label><button type="button" data-action="remove-type" aria-label="Remove ${escapeBills(label || 'bill type')}">Remove</button></div>`;
   }
   overview(){
-    const types=this.billTypes();
+    const types=this.billTypes(true);
     const prefix=this.view==='month'?this.period:this.period.slice(0,4);
     const entries=Object.entries(this.data.bills).filter(([,b])=>b.date.startsWith(prefix)).sort((a,b)=>b[1].date.localeCompare(a[1].date));
     const categories=new Map(), payers=new Map();
@@ -148,6 +149,7 @@ class HouseholdBillsCard extends HTMLElement {
       const names=[...new Set([...Object.keys(defaults),...Object.keys(split),...(bill?.printer_payer?[bill.printer_payer]:[])])];
       const date=bill?.date || (this.period===localBillsDate().slice(0,7)?localBillsDate():this.period+'-01');
       const categories=this.billTypes();
+      if(bill && !categories.has(bill.category))categories.set(bill.category,this.billTypes(true).get(bill.category));
       fields=`<label>Bill type<select required name="category"><option value="">Choose bill type</option>${Array.from(categories,([key,label])=>`<option value="${escapeBills(key)}" ${key===bill?.category?'selected':''}>${escapeBills(label)}</option>`).join('')}</select></label>
         <label>Bill name (optional)<input name="billName" maxlength="80" value="${escapeBills(bill?.name || '')}" placeholder="e.g. November electricity"></label>
         <label data-custom-category ${bill?.category==='Other'?'':'hidden'}>Other bill type (optional)<input name="customCategory" maxlength="80"></label>
@@ -231,7 +233,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--primary-color);
 .arrow:hover,.entry:hover{background:var(--secondary-background-color);filter:brightness(1.12)}
 .total{padding:16px;border-inline-start:4px solid var(--primary-color);background:color-mix(in srgb,var(--primary-color) 9%,var(--card-background-color))}
 .total b{font-size:1.8em;letter-spacing:-.03em}
-.wallet{border:1px solid var(--divider-color);border-radius:12px;padding:12px}.wallet h3{margin:0}.wallet summary{cursor:pointer}.columns{gap:10px;margin:16px 0}
+.type-row{display:flex;align-items:center;gap:8px}.type-row label{flex:1;min-width:0}.wallet{border:1px solid var(--divider-color);border-radius:12px;padding:12px}.wallet h3{margin:0}.wallet summary{cursor:pointer}.columns{gap:10px;margin:16px 0}
 .columns section{min-width:0;padding:12px;border:1px solid var(--divider-color);border-radius:12px}
 .columns h3{margin:0 0 8px}
 .line{padding:6px 0;overflow-wrap:anywhere}
@@ -255,6 +257,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--primary-color);
       this.root.querySelector(`[data-action="${action}"]`)?.focus();
       return;
     }
+    if(action==='remove-type'){target.closest('.type-row').remove();return;}
     if(action==='add-type'){
       const list=this.root.querySelector('[data-types]');
       list.insertAdjacentHTML('beforeend',this.typeRow('',''));
@@ -318,15 +321,17 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--primary-color);
         covered+=count;
       }
       if(covered!==Number(f.get('residents'))){error.textContent='The people covered must add up to the number living here.';return;}
-      const types=Object.create(null), used=new Set(), existing=this.billTypes();
+      const types=Object.create(null), used=new Set();
       for(const input of form.querySelectorAll('[data-type-key]')){
         const name=input.value.trim();
         if(!name || used.has(name.toLowerCase())){error.textContent='Give each bill type a different name.';return;}
         used.add(name.toLowerCase());
-        const key=input.dataset.typeKey || (existing.has(name)||Object.hasOwn(types,name)?billKey():name);
+        const restored=Object.entries(this.data.removed_types || {}).find(([,label])=>label.toLowerCase()===name.toLowerCase());
+        const key=input.dataset.typeKey || restored?.[0] || (this.billTypes(true).has(name)||Object.hasOwn(types,name)?billKey():name);
         types[key]=name;
       }
-      await this.change('settings',{weights,bill_types:types});return;
+      const removed=Object.fromEntries([...this.billTypes(true)].filter(([key])=>!Object.hasOwn(types,key)));
+      await this.change('settings',{weights,bill_types:types,removed_types:removed});return;
     }
     if(!Object.keys(weights).length){error.textContent='Choose at least one payer.';return;}
     this.key ||= billKey();

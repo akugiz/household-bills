@@ -80,8 +80,8 @@ def update_wallet(transactions, key, fields):
 
 def category_labels(value):
     """Validate display names while retaining stable category keys on bills."""
-    if not isinstance(value, dict) or not value:
-        raise ValueError("Add at least one bill type.")
+    if not isinstance(value, dict):
+        raise ValueError("Invalid bill type list.")
     labels = {}
     used = set()
     for key, label in value.items():

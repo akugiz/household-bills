@@ -38,6 +38,12 @@ const billsLabelGroups = {
 };
 const billsDefaultLabels = Object.assign({}, ...Object.values(billsLabelGroups));
 
+const defaultOrder=['title','period','total','actions','payers','categories','wallet','list'];
+function orderedSections(value){
+  const valid=Array.isArray(value)?value.filter(key=>defaultOrder.includes(key)):[];
+  return [...new Set([...valid,...defaultOrder])];
+}
+
 class HouseholdBillsEditor extends HTMLElement {
   constructor(){
     super();
@@ -46,10 +52,22 @@ class HouseholdBillsEditor extends HTMLElement {
       label{display:grid;gap:4px;margin:12px 0;color:var(--secondary-text-color)}
       input{box-sizing:border-box;width:100%;font:inherit;padding:10px;border-radius:8px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color)}
       summary{cursor:pointer;font-weight:600;padding:10px 0}
-    </style>`+Object.entries(billsLabelGroups).map(([group,fields],index)=>
+      .order-row{display:flex;align-items:center;gap:6px;margin:6px 0}
+      .order-row span{flex:1}.order-row button{font:inherit;color:inherit;background:var(--secondary-background-color);border:1px solid var(--divider-color);border-radius:6px;padding:4px 10px;cursor:pointer}
+      .order-row button:disabled{opacity:.35}
+    </style><details><summary>Section order</summary><div data-order></div></details>`+Object.entries(billsLabelGroups).map(([group,fields],index)=>
       `<details ${index===0?'open':''}><summary>${group}</summary>${Object.entries(fields).map(([key,label])=>
         `<label>${key==='title'?'Card title':label}<input data-key="${key}" placeholder="${label}"></label>`).join('')}</details>`
     ).join('');
+    this.root.addEventListener('click',event=>{
+      const button=event.target.closest('[data-step]');
+      if(!button)return;
+      const order=orderedSections(this.config.section_order);
+      const from=order.indexOf(button.dataset.section), to=from+Number(button.dataset.step);
+      if(from<0 || to<0 || to>=order.length)return;
+      [order[from],order[to]]=[order[to],order[from]];
+      this.emitConfig({...this.config,section_order:order});
+    });
     this.root.addEventListener('input',event=>{
       const key=event.target.dataset.key;
       if(!key)return;
@@ -61,12 +79,24 @@ class HouseholdBillsEditor extends HTMLElement {
         if(Object.keys(target).length)config.labels=target;
         else delete config.labels;
       }
-      this.config=config;
-      this.dispatchEvent(new CustomEvent('config-changed',{detail:{config},bubbles:true,composed:true}));
+      this.emitConfig(config);
     });
+  }
+  emitConfig(config){
+    this.setConfig(config);
+    this.dispatchEvent(new CustomEvent('config-changed',{detail:{config},bubbles:true,composed:true}));
   }
   setConfig(config){
     this.config=config;
+    const order=orderedSections(config.section_order);
+    const names={period:'Month / Year navigation',actions:'Action buttons',list:'Entries / Months list'};
+    this.root.querySelector('[data-order]').innerHTML=order.map((key,i)=>{
+      const base=names[key] || billsDefaultLabels[key];
+      const custom=key==='title'?config.title:config.labels?.[key];
+      const label=escapeBills(custom && custom!==base?custom+' ('+base+')':base);
+      const move=(step,direction,disabled)=>`<button type="button" data-section="${key}" data-step="${step}" aria-label="Move ${label} ${direction}" ${disabled?'disabled':''}>${step<0?'↑':'↓'}</button>`;
+      return `<div class="order-row"><span>${label}</span>${move(-1,'up',i===0)}${move(1,'down',i===order.length-1)}</div>`;
+    }).join('');
     for(const input of this.root.querySelectorAll('[data-key]')){
       const key=input.dataset.key;
       const value=(key==='title'?config.title:config.labels?.[key]) ?? '';
@@ -105,7 +135,7 @@ class HouseholdBillsCard extends HTMLElement {
     });
   }
   label(key){return escapeBills(this.labels?.[key]?.trim?.() || billsDefaultLabels[key]);}
-  setConfig(config){this.labels=config.labels;this.titleText=config.title || 'Household bills';this.render();}
+  setConfig(config){this.order=orderedSections(config.section_order);this.labels=config.labels;this.titleText=config.title || 'Household bills';this.render();}
   set hass(value){
     const changed=this.ha?.connection!==value.connection;
     this.ha=value;
@@ -150,21 +180,37 @@ class HouseholdBillsCard extends HTMLElement {
       `<button data-action="${view}" aria-pressed="${view===this.view}">${this.label(view)}</button>`
     ).join('');
     const arrow=(action,label,icon)=>`<button class="arrow" data-action="${action}" aria-label="${label} ${unit}" title="${label} ${unit}"><ha-icon icon="mdi:chevron-${icon}" aria-hidden="true"></ha-icon></button>`;
-    let html=`<nav class="period-bar" aria-label="Billing period"><div class="tabs">${tabs}</div>
+    const sections={title:'<h2>'+escapeBills(this.titleText || 'Household bills')+'</h2>'};
+    sections.period=`<nav class="period-bar" aria-label="Billing period"><div class="tabs">${tabs}</div>
       <div class="stepper">${arrow('prev','Previous','left')}
         <input aria-label="Select ${unit}" name="period" type="${monthView?'month':'number'}" min="${monthView?'0001-01':'1'}" max="${monthView?'9999-12':'9999'}" value="${escapeBills(prefix)}">
         ${arrow('next','Next','right')}</div></nav>`;
-    html+='<div class="total"><span>'+this.label('total')+'</span><b>'+euroBills(total)+'</b></div>';
-    html+='<nav><button class="primary" data-action="new">'+this.label('add_bill')+'</button><button data-action="settings">'+this.label('settings')+'</button><button data-action="refresh">'+this.label('refresh')+'</button></nav>';
-    if(entries.length)html+='<div class="columns">'+this.summary(this.label('payers'),payers)+this.summary(this.label('categories'),Array.from(categories,([key,value])=>[types.get(key),value]),new Map([[types.get('Electricity'),Array.from(printerPayers,([name,cents])=>printerCharge(name,cents))]]))+'</div>';
-    html+=this.walletOverview(prefix);
-    if(!entries.length)return html+'<p>No bills for this period.</p>';
-    if(this.view==='year'){
+    sections.total='<div class="total"><span>'+this.label('total')+'</span><b>'+euroBills(total)+'</b></div>';
+    sections.actions='<nav><button class="primary" data-action="new">'+this.label('add_bill')+'</button><button data-action="settings">'+this.label('settings')+'</button><button data-action="refresh">'+this.label('refresh')+'</button></nav>';
+    if(entries.length){
+      sections.payers=this.summary(this.label('payers'),payers);
+      sections.categories=this.summary(this.label('categories'),Array.from(categories,([key,value])=>[types.get(key),value]),new Map([[types.get('Electricity'),Array.from(printerPayers,([name,cents])=>printerCharge(name,cents))]])) ;
+    }
+    sections.wallet=this.walletOverview(prefix);
+    if(!entries.length)sections.list='<p>No bills for this period.</p>';
+    else if(this.view==='year'){
       const months=new Map();
       for(const [,b] of entries){const m=b.date.slice(0,7);months.set(m,(months.get(m)||0)+b.cents);}
-      return html+'<h3>'+this.label('months')+'</h3>'+Array.from(months,([m,v])=>'<button class="entry" data-action="open-month" data-id="'+escapeBills(m)+'">'+m+'<strong>'+euroBills(v)+'</strong></button>').join('');
+      sections.list='<h3>'+this.label('months')+'</h3>'+Array.from(months,([m,v])=>'<button class="entry" data-action="open-month" data-id="'+escapeBills(m)+'">'+m+'<strong>'+euroBills(v)+'</strong></button>').join('');
     }
-    return html+'<h3>'+this.label('entries')+'</h3>'+entries.map(([id,b])=>'<button class="entry" data-action="edit" data-id="'+escapeBills(id)+'"><span>'+escapeBills(b.name || types.get(b.category))+(b.printer_cents?'<small>'+escapeBills(printerCharge(b.printer_payer,b.printer_cents))+'</small>':'')+'<small>'+escapeBills(b.date)+' '+escapeBills(b.note)+'</small></span><strong>'+euroBills(b.cents)+'</strong></button>').join('');
+    else sections.list='<h3>'+this.label('entries')+'</h3>'+entries.map(([id,b])=>'<button class="entry" data-action="edit" data-id="'+escapeBills(id)+'"><span>'+escapeBills(b.name || types.get(b.category))+(b.printer_cents?'<small>'+escapeBills(printerCharge(b.printer_payer,b.printer_cents))+'</small>':'')+'<small>'+escapeBills(b.date)+' '+escapeBills(b.note)+'</small></span><strong>'+euroBills(b.cents)+'</strong></button>').join('');
+    const output=[];
+    const order=this.order || defaultOrder;
+    for(let i=0;i<order.length;i++){
+      const key=order[i];
+      if(!sections[key])continue;
+      if(key==='payers'||key==='categories'){
+        let panels=sections[key];
+        if(['payers','categories'].includes(order[i+1]))panels+=sections[order[++i]];
+        output.push('<div class="columns">'+panels+'</div>');
+      }else output.push(sections[key]);
+    }
+    return output.join('');
   }
   walletOverview(prefix){
     const transactions=Object.entries(this.data.wallet || {});
@@ -308,7 +354,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--primary-color);
 .entry{border-radius:0;padding:10px 4px;line-height:1.4}
 .entry small{margin-top:2px}
 @container(max-width:360px){.period-bar{align-items:flex-start}.columns{grid-template-columns:1fr}.stepper{flex:1;justify-content:space-between}.stepper input{width:auto;max-width:10em}}
-</style>`+'<ha-card><h2>'+escapeBills(this.titleText || 'Household bills')+'</h2><div role="alert">'+escapeBills(this.error)+'</div>'+(this.data?(this.mode?this.form():this.overview()):'<button data-action="refresh">Load bills</button>')+'</ha-card>';
+</style>`+'<ha-card>'+(this.mode||!this.data?'<h2>'+escapeBills(this.titleText || 'Household bills')+'</h2>':'')+'<div role="alert">'+escapeBills(this.error)+'</div>'+(this.data?(this.mode?this.form():this.overview()):'<button data-action="refresh">Load bills</button>')+'</ha-card>';
     this.updatePreview();
   }
   async clickAction(e){

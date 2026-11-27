@@ -51,7 +51,17 @@ class HouseholdBillsCard extends HTMLElement {
   summary(title,amounts,details=new Map()){
     return '<section><h3>'+title+'</h3>'+Array.from(amounts,([name,cents])=>'<div class="line"><span>'+escapeBills(name)+(details.get(name)||[]).map(line=>'<small>'+escapeBills(line)+'</small>').join('')+'</span><strong>'+euroBills(cents)+'</strong></div>').join('')+'</section>';
   }
+  billTypes(){
+    const keys=new Set(['Electricity','Internet','Waste','Printers','Server','Other','Re-turn',
+      ...Object.keys(this.data.bill_types || {}),...Object.values(this.data.bills).map(b=>b.category)]);
+    const labels=new Map(Object.entries(this.data.bill_types || {}));
+    return new Map(Array.from(keys,key=>[key,labels.get(key) || key]));
+  }
+  typeRow(key,label){
+    return `<label>Bill type name<input required maxlength="80" data-type-key="${escapeBills(key)}" value="${escapeBills(label)}"></label>`;
+  }
   overview(){
+    const types=this.billTypes();
     const prefix=this.view==='month'?this.period:this.period.slice(0,4);
     const entries=Object.entries(this.data.bills).filter(([,b])=>b.date.startsWith(prefix)).sort((a,b)=>b[1].date.localeCompare(a[1].date));
     const categories=new Map(), payers=new Map();
@@ -77,7 +87,7 @@ class HouseholdBillsCard extends HTMLElement {
         ${arrow('next','Next','right')}</div></nav>`;
     html+='<div class="total"><span>Total after credits</span><b>'+euroBills(total)+'</b></div>';
     html+='<nav><button class="primary" data-action="new">Add bill or credit</button><button data-action="settings">Household settings</button><button data-action="refresh">Refresh</button></nav>';
-    if(entries.length)html+='<div class="columns">'+this.summary('Who owes what',payers)+this.summary('Categories',categories,new Map([['Electricity',Array.from(printerPayers,([name,cents])=>printerCharge(name,cents))]]))+'</div>';
+    if(entries.length)html+='<div class="columns">'+this.summary('Who owes what',payers)+this.summary('Categories',Array.from(categories,([key,value])=>[types.get(key),value]),new Map([[types.get('Electricity'),Array.from(printerPayers,([name,cents])=>printerCharge(name,cents))]]))+'</div>';
     html+=this.walletOverview(prefix);
     if(!entries.length)return html+'<p>No bills for this period.</p>';
     if(this.view==='year'){
@@ -85,7 +95,7 @@ class HouseholdBillsCard extends HTMLElement {
       for(const [,b] of entries){const m=b.date.slice(0,7);months.set(m,(months.get(m)||0)+b.cents);}
       return html+'<h3>Months</h3>'+Array.from(months,([m,v])=>'<button class="entry" data-action="open-month" data-id="'+escapeBills(m)+'">'+m+'<strong>'+euroBills(v)+'</strong></button>').join('');
     }
-    return html+'<h3>Entries</h3>'+entries.map(([id,b])=>'<button class="entry" data-action="edit" data-id="'+escapeBills(id)+'"><span>'+escapeBills(b.name || b.category)+(b.printer_cents?'<small>'+escapeBills(printerCharge(b.printer_payer,b.printer_cents))+'</small>':'')+'<small>'+escapeBills(b.date)+' '+escapeBills(b.note)+'</small></span><strong>'+euroBills(b.cents)+'</strong></button>').join('');
+    return html+'<h3>Entries</h3>'+entries.map(([id,b])=>'<button class="entry" data-action="edit" data-id="'+escapeBills(id)+'"><span>'+escapeBills(b.name || types.get(b.category))+(b.printer_cents?'<small>'+escapeBills(printerCharge(b.printer_payer,b.printer_cents))+'</small>':'')+'<small>'+escapeBills(b.date)+' '+escapeBills(b.note)+'</small></span><strong>'+euroBills(b.cents)+'</strong></button>').join('');
   }
   walletOverview(prefix){
     const transactions=Object.entries(this.data.wallet || {});
@@ -130,13 +140,15 @@ class HouseholdBillsCard extends HTMLElement {
       fields=`<label>People living here<input name="residents" type="number" min="1" max="50000" required value="${total}"></label>
         <p>Count each resident once. A payer who covers themselves and their partner covers 2 people.</p>
         <div data-payers>${Object.entries(defaults).map(([n,w])=>this.payerRow(n,w)).join('')}</div>
-        <button type="button" data-action="add-payer">Add payer</button>`;
+        <button type="button" data-action="add-payer">Add payer</button>
+        <h3>Bill types</h3><div data-types>${Array.from(this.billTypes(),([key,label])=>this.typeRow(key,label)).join('')}</div>
+        <button type="button" data-action="add-type">Add bill type</button>`;
     }else{
       const split=bill?.weights || defaults;
       const names=[...new Set([...Object.keys(defaults),...Object.keys(split),...(bill?.printer_payer?[bill.printer_payer]:[])])];
       const date=bill?.date || (this.period===localBillsDate().slice(0,7)?localBillsDate():this.period+'-01');
-      const categories=[...new Set(['Electricity','Internet','Waste','Printers','Server','Other','Re-turn',...Object.values(this.data.bills).map(b=>b.category)])];
-      fields=`<label>Bill type<select required name="category"><option value="">Choose bill type</option>${categories.map(c=>`<option ${c===bill?.category?'selected':''}>${escapeBills(c)}</option>`).join('')}</select></label>
+      const categories=this.billTypes();
+      fields=`<label>Bill type<select required name="category"><option value="">Choose bill type</option>${Array.from(categories,([key,label])=>`<option value="${escapeBills(key)}" ${key===bill?.category?'selected':''}>${escapeBills(label)}</option>`).join('')}</select></label>
         <label>Bill name (optional)<input name="billName" maxlength="80" value="${escapeBills(bill?.name || '')}" placeholder="e.g. November electricity"></label>
         <label data-custom-category ${bill?.category==='Other'?'':'hidden'}>Other bill type (optional)<input name="customCategory" maxlength="80"></label>
         <label>Amount (€)<input required type="number" min="0.01" max="100000000" step="0.01" name="amount" value="${bill?(Math.abs(bill.cents)/100).toFixed(2):''}"></label>
@@ -243,6 +255,12 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--primary-color);
       this.root.querySelector(`[data-action="${action}"]`)?.focus();
       return;
     }
+    if(action==='add-type'){
+      const list=this.root.querySelector('[data-types]');
+      list.insertAdjacentHTML('beforeend',this.typeRow('',''));
+      list.lastElementChild.querySelector('input').focus();
+      return;
+    }
     if(action==='add-payer'||action==='drop-payer'){
       if(action==='prev'||action==='next'){
       const [year,month]=this.period.split('-').map(Number);
@@ -300,11 +318,25 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--primary-color);
         covered+=count;
       }
       if(covered!==Number(f.get('residents'))){error.textContent='The people covered must add up to the number living here.';return;}
-      await this.change('settings',{weights});return;
+      const types=Object.create(null), used=new Set(), existing=this.billTypes();
+      for(const input of form.querySelectorAll('[data-type-key]')){
+        const name=input.value.trim();
+        if(!name || used.has(name.toLowerCase())){error.textContent='Give each bill type a different name.';return;}
+        used.add(name.toLowerCase());
+        const key=input.dataset.typeKey || (existing.has(name)||Object.hasOwn(types,name)?billKey():name);
+        types[key]=name;
+      }
+      await this.change('settings',{weights,bill_types:types});return;
     }
     if(!Object.keys(weights).length){error.textContent='Choose at least one payer.';return;}
     this.key ||= billKey();
-    await this.change('save',{key:this.key,weights,name:f.get('billName'),printer_cents:Math.round(Number(f.get('printer'))*100),printer_payer:f.get('printerPayer'),date:f.get('date'),category:(f.get('category')==='Other' && f.get('customCategory')?.trim()) || f.get('category'),note:f.get('note'),cents:Math.round(Number(f.get('amount'))*100)*(f.get('kind')==='Credit'?-1:1)});
+    let category=f.get('category');
+    const custom=f.get('customCategory')?.trim();
+    if(category==='Other' && custom){
+      const match=Array.from(this.billTypes()).find(([,label])=>label.toLowerCase()===custom.toLowerCase());
+      category=match?match[0]:custom;
+    }
+    await this.change('save',{key:this.key,weights,name:f.get('billName'),printer_cents:Math.round(Number(f.get('printer'))*100),printer_payer:f.get('printerPayer'),date:f.get('date'),category,note:f.get('note'),cents:Math.round(Number(f.get('amount'))*100)*(f.get('kind')==='Credit'?-1:1)});
   }
   async change(action,fields){
     this.busy=true;

@@ -10,7 +10,7 @@ from homeassistant.components.http import StaticPathConfig
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.storage import Store
 
-from .ledger import DEFAULT, bill, update_wallet, weights
+from .ledger import DEFAULT, bill, category_labels, update_wallet, weights
 
 DOMAIN = "household_bills"
 CONFIG_SCHEMA = cv.empty_config_schema(DOMAIN)
@@ -20,7 +20,7 @@ async def async_setup(hass, config):
     url = "/household_bills/household-bills.js"
     card = Path(__file__).parent / "www" / "household-bills.js"
     await hass.http.async_register_static_paths([StaticPathConfig(url, str(card), False)])
-    frontend.add_extra_js_url(hass, url + "?v=0.4.1")
+    frontend.add_extra_js_url(hass, url + "?v=0.4.2")
     store = Store(hass, 1, DOMAIN)
     state = await store.async_load() or copy.deepcopy(DEFAULT)
     lock = asyncio.Lock()
@@ -49,6 +49,8 @@ async def async_setup(hass, config):
             try:
                 if msg["action"] == "settings":
                     new["weights"] = weights(fields["weights"])
+                    if "bill_types" in fields:
+                        new["bill_types"] = category_labels(fields["bill_types"])
                 else:
                     key = str(UUID(fields["key"]))
                     if msg["action"] in ("wallet_save", "wallet_remove"):

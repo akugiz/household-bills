@@ -76,3 +76,22 @@ def update_wallet(transactions, key, fields):
         if balance < 0:
             raise ValueError(f"Insufficient Re-turn balance on {day}.")
     return updated
+
+
+def category_labels(value):
+    """Validate display names while retaining stable category keys on bills."""
+    if not isinstance(value, dict) or not value:
+        raise ValueError("Add at least one bill type.")
+    labels = {}
+    used = set()
+    for key, label in value.items():
+        if not isinstance(key, str) or not 1 <= len(key) <= 80:
+            raise ValueError("Invalid bill type.")
+        if not isinstance(label, str) or not 1 <= len(label.strip()) <= 80:
+            raise ValueError("Enter a bill type name (up to 80 characters).")
+        label = label.strip()
+        if label.casefold() in used:
+            raise ValueError("Give each bill type a different name.")
+        used.add(label.casefold())
+        labels[key] = label
+    return labels

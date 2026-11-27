@@ -5,6 +5,7 @@ function localBillsDate() {
   return [d.getFullYear(), String(d.getMonth()+1).padStart(2,'0'), String(d.getDate()).padStart(2,'0')].join('-');
 }
 class HouseholdBillsCard extends HTMLElement {
+  static getStubConfig(){ return {}; }
   constructor(){
     super();
     this.root = this.attachShadow({mode:'open'});

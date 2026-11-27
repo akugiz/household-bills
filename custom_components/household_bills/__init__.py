@@ -1,10 +1,12 @@
 """Local household bills ledger."""
 import asyncio
 import copy
+from pathlib import Path
 from uuid import UUID
 
 import voluptuous as vol
-from homeassistant.components import websocket_api
+from homeassistant.components import frontend, websocket_api
+from homeassistant.components.http import StaticPathConfig
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.storage import Store
 
@@ -15,6 +17,10 @@ CONFIG_SCHEMA = cv.empty_config_schema(DOMAIN)
 
 
 async def async_setup(hass, config):
+    url = "/household_bills/household-bills.js"
+    card = Path(__file__).parent / "www" / "household-bills.js"
+    await hass.http.async_register_static_paths([StaticPathConfig(url, str(card), False)])
+    frontend.add_extra_js_url(hass, url + "?v=0.2.0")
     store = Store(hass, 1, DOMAIN)
     state = await store.async_load() or copy.deepcopy(DEFAULT)
     lock = asyncio.Lock()
@@ -58,4 +64,9 @@ async def async_setup(hass, config):
             connection.send_result(msg["id"], state)
     websocket_api.async_register_command(hass, get_state)
     websocket_api.async_register_command(hass, change)
+    return True
+
+
+async def async_setup_entry(hass, entry):
+    """The shared ledger and frontend are initialized by async_setup."""
     return True

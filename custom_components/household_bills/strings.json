@@ -1,0 +1,13 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Household Bills",
+        "description": "Set up the household ledger on this Home Assistant server."
+      }
+    },
+    "abort": {
+      "already_configured": "Household Bills is already configured."
+    }
+  }
+}

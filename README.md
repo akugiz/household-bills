@@ -1,15 +1,21 @@
 # Household Bills for Home Assistant
-## Install
-1. Copy the included custom_components/household_bills folder into /config/custom_components/ and www/household-bills.js into /config/www/. Merge the folders when copying.
-2. Add a top-level line to /config/configuration.yaml
-   ```yaml
-   household_bills:
-   ```
-3. Restart Home Assistant. As an administrator, register /local/household-bills.js as a JavaScript module under Settings → Dashboards → Resources (enable Advanced Mode in your profile if needed). For YAML dashboards, register the same URL as a module in your dashboard resources configuration.
-4. Edit your dashboard, add a Manual card, and enter
+
+## Install with HACS
+
+1. Open HACS → ⋮ → Custom repositories. Enter code repository URL `https://github.com/akugiz/household-bills`, choose **Integration**, and click **Add**.
+2. Find **Household Bills** in HACS and select **Download**. Restart Home Assistant.
+3. Open **Settings → Devices & services → Add integration**, search for **Household Bills**, and complete setup.
+4. Refresh the browser. Edit the dashboard, choose **Add card**, search for **Household Bills**, and save. You can also use a Manual card:
+
    ```yaml
    type: custom:household-bills-card
    ```
+
+The integration loads its bundled dashboard card. If upgrading a manual installation, remove the old dashboard resource `/local/household-bills.js` and hard-refresh the browser after restart. Existing YAML setup and saved ledger data are supported.
+
+## Manual install
+
+Copy `custom_components/household_bills` into your Home Assistant `/config/custom_components/` directory, restart, and follow steps 3 and 4 above.
 
 ## Using the ledger
 Use an administrator account to view or change the bills. The ledger starts empty. All dashboard instances use the same ledger stored on your Home Assistant server. Use Refresh to see changes from another device. On a save conflict, cancel, refresh and reopen the entry.

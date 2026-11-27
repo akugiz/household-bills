@@ -20,7 +20,7 @@ async def async_setup(hass, config):
     url = "/household_bills/household-bills.js"
     card = Path(__file__).parent / "www" / "household-bills.js"
     await hass.http.async_register_static_paths([StaticPathConfig(url, str(card), False)])
-    frontend.add_extra_js_url(hass, url + "?v=0.2.0")
+    frontend.add_extra_js_url(hass, url + "?v=0.3.0")
     store = Store(hass, 1, DOMAIN)
     state = await store.async_load() or copy.deepcopy(DEFAULT)
     lock = asyncio.Lock()

@@ -1,5 +1,8 @@
 const escapeBills = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const euroBills = cents => new Intl.NumberFormat('en-IE',{style:'currency',currency:'EUR'}).format(cents / 100);
+function printerCharge(payer,cents){
+  return payer+' pays '+euroBills(cents)+' for printer use';
+}
 function localBillsDate() {
   const d = new Date();
   return [d.getFullYear(), String(d.getMonth()+1).padStart(2,'0'), String(d.getDate()).padStart(2,'0')].join('-');
@@ -36,16 +39,19 @@ class HouseholdBillsCard extends HTMLElement {
     this.render();
   }
   summary(title,amounts,details=new Map()){
-    return '<section><h3>'+title+'</h3>'+Array.from(amounts,([name,cents])=>'<div class="line"><span>'+escapeBills(name)+(details.has(name)?'<small>'+escapeBills(details.get(name))+'</small>':'')+'</span><strong>'+euroBills(cents)+'</strong></div>').join('')+'</section>';
+    return '<section><h3>'+title+'</h3>'+Array.from(amounts,([name,cents])=>'<div class="line"><span>'+escapeBills(name)+(details.get(name)||[]).map(line=>'<small>'+escapeBills(line)+'</small>').join('')+'</span><strong>'+euroBills(cents)+'</strong></div>').join('')+'</section>';
   }
   overview(){
     const prefix=this.view==='month'?this.period:this.period.slice(0,4);
     const entries=Object.entries(this.data.bills).filter(([,b])=>b.date.startsWith(prefix)).sort((a,b)=>b[1].date.localeCompare(a[1].date));
     const categories=new Map(), payers=new Map();
-    let total=0, printerTotal=0;
+    const printerPayers=new Map();
+    let total=0;
     for(const [,b] of entries){
       total+=b.cents;
-      if(b.category==='Electricity')printerTotal+=b.printer_cents || 0;
+      if(b.category==='Electricity' && b.printer_cents){
+        printerPayers.set(b.printer_payer,(printerPayers.get(b.printer_payer)||0)+b.printer_cents);
+      }
       categories.set(b.category,(categories.get(b.category)||0)+b.cents);
       for(const [n,v] of Object.entries(b.amounts))payers.set(n,(payers.get(n)||0)+v);
     }
@@ -62,13 +68,13 @@ class HouseholdBillsCard extends HTMLElement {
     html+='<div class="total"><span>Total after credits</span><b>'+euroBills(total)+'</b></div>';
     html+='<nav><button class="primary" data-action="new">Add bill or credit</button><button data-action="settings">Household settings</button><button data-action="refresh">Refresh</button></nav>';
     if(!entries.length)return html+'<p>No entries for this period.</p>';
-    html+='<div class="columns">'+this.summary('Who owes what',payers)+this.summary('Categories',categories,printerTotal?new Map([['Electricity','Includes '+euroBills(printerTotal)+' for printer']]):undefined)+'</div>';
+    html+='<div class="columns">'+this.summary('Who owes what',payers)+this.summary('Categories',categories,new Map([['Electricity',Array.from(printerPayers,([name,cents])=>printerCharge(name,cents))]]))+'</div>';
     if(this.view==='year'){
       const months=new Map();
       for(const [,b] of entries){const m=b.date.slice(0,7);months.set(m,(months.get(m)||0)+b.cents);}
       return html+'<h3>Months</h3>'+Array.from(months,([m,v])=>'<button class="entry" data-action="open-month" data-id="'+escapeBills(m)+'">'+m+'<strong>'+euroBills(v)+'</strong></button>').join('');
     }
-    return html+'<h3>Entries</h3>'+entries.map(([id,b])=>'<button class="entry" data-action="edit" data-id="'+escapeBills(id)+'"><span>'+escapeBills(b.name || b.category)+(b.printer_cents?'<small>Includes '+euroBills(b.printer_cents)+' for printer · '+escapeBills(b.printer_payer)+'</small>':'')+'<small>'+escapeBills(b.date)+' '+escapeBills(b.note)+'</small></span><strong>'+euroBills(b.cents)+'</strong></button>').join('');
+    return html+'<h3>Entries</h3>'+entries.map(([id,b])=>'<button class="entry" data-action="edit" data-id="'+escapeBills(id)+'"><span>'+escapeBills(b.name || b.category)+(b.printer_cents?'<small>'+escapeBills(printerCharge(b.printer_payer,b.printer_cents))+'</small>':'')+'<small>'+escapeBills(b.date)+' '+escapeBills(b.note)+'</small></span><strong>'+euroBills(b.cents)+'</strong></button>').join('');
   }
   payerRow(name='', people=1){
     return `<div class="payer-row"><label>Payer name<input required maxlength="80" data-name value="${escapeBills(name)}"></label>

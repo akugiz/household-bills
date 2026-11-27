@@ -7,6 +7,9 @@ function localBillsDate() {
   const d = new Date();
   return [d.getFullYear(), String(d.getMonth()+1).padStart(2,'0'), String(d.getDate()).padStart(2,'0')].join('-');
 }
+function billKey(){
+  return crypto.randomUUID?.() || Array.from(crypto.getRandomValues(new Uint8Array(16)), x=>x.toString(16).padStart(2,'0')).join('');
+}
 class HouseholdBillsCard extends HTMLElement {
   static getStubConfig(){ return {}; }
   constructor(){
@@ -18,7 +21,14 @@ class HouseholdBillsCard extends HTMLElement {
     this.root.addEventListener('input', () => this.updatePreview());
     this.root.addEventListener('submit',e=>this.save(e));
     this.root.addEventListener('change',e=>{
-      if(e.target.name==='category' && e.target.value==='Re-turn')e.target.form.elements.kind.value='Credit';
+      if(e.target.name==='category' && e.target.value==='Re-turn'){
+        if(this.mode==='new'){
+          const form=e.target.form;
+          this.walletDraft={date:form.elements.date.value,note:form.elements.note.value,cents:Math.round(Number(form.elements.amount.value)*100)};
+          this.mode='wallet-add';this.render();return;
+        }
+        e.target.form.elements.kind.value='Credit';
+      }
       if(e.target.name==='category')e.target.form.querySelector('[data-custom-category]').hidden=e.target.value!=='Other';
       this.updatePreview();
       if(e.target.name==='period' && e.target.value && e.target.validity.valid){
@@ -67,7 +77,8 @@ class HouseholdBillsCard extends HTMLElement {
         ${arrow('next','Next','right')}</div></nav>`;
     html+='<div class="total"><span>Total after credits</span><b>'+euroBills(total)+'</b></div>';
     html+='<nav><button class="primary" data-action="new">Add bill or credit</button><button data-action="settings">Household settings</button><button data-action="refresh">Refresh</button></nav>';
-    if(!entries.length)return html+'<p>No entries for this period.</p>';
+    html+=this.walletOverview(prefix);
+    if(!entries.length)return html+'<p>No bills for this period.</p>';
     html+='<div class="columns">'+this.summary('Who owes what',payers)+this.summary('Categories',categories,new Map([['Electricity',Array.from(printerPayers,([name,cents])=>printerCharge(name,cents))]]))+'</div>';
     if(this.view==='year'){
       const months=new Map();
@@ -76,12 +87,41 @@ class HouseholdBillsCard extends HTMLElement {
     }
     return html+'<h3>Entries</h3>'+entries.map(([id,b])=>'<button class="entry" data-action="edit" data-id="'+escapeBills(id)+'"><span>'+escapeBills(b.name || b.category)+(b.printer_cents?'<small>'+escapeBills(printerCharge(b.printer_payer,b.printer_cents))+'</small>':'')+'<small>'+escapeBills(b.date)+' '+escapeBills(b.note)+'</small></span><strong>'+euroBills(b.cents)+'</strong></button>').join('');
   }
+  walletOverview(prefix){
+    const transactions=Object.entries(this.data.wallet || {});
+    let opening=0, added=0, spent=0;
+    const rows=[];
+    for(const [id,tx] of transactions){
+      const period=tx.date.slice(0,prefix.length);
+      if(period<prefix)opening+=tx.cents;
+      if(period!==prefix)continue;
+      if(tx.cents>0)added+=tx.cents;else spent-=tx.cents;
+      rows.push([id,tx]);
+    }
+    rows.sort((a,b)=>b[1].date.localeCompare(a[1].date));
+    return `<section class="wallet"><div class="line"><h3>Re-turn balance</h3><strong>${euroBills(opening+added-spent)}</strong></div>
+      <small>Carried in ${euroBills(opening)} · Added ${euroBills(added)} · Spent ${euroBills(spent)}</small>
+      <nav><button data-action="wallet-add">+ Add refund</button><button data-action="wallet-spend">− Record spending</button></nav>
+      ${rows.length?`<details><summary>Transactions (${rows.length})</summary>${rows.map(([id,tx])=>`<button class="entry" data-action="wallet-edit" data-id="${escapeBills(id)}"><span>${escapeBills(tx.note || (tx.cents>0?'Bottle refund':'Spending'))}<small>${escapeBills(tx.date)}</small></span><strong>${tx.cents>0?'+':''}${euroBills(tx.cents)}</strong></button>`).join('')}</details>`:''}</section>`;
+  }
+  walletForm(){
+    const tx=this.data.wallet?.[this.key] || this.walletDraft;
+    const spend=this.mode==='wallet-spend'||(this.mode==='wallet-edit' && tx?.cents<0);
+    const date=tx?.date || (this.period===localBillsDate().slice(0,7)?localBillsDate():this.period+'-01');
+    return `<form><h3>Re-turn · ${spend?'Record spending':'Add refund'}</h3>
+      <label>Amount (€)<input required name="amount" type="number" min="0.01" max="100000000" step="0.01" value="${tx?.cents?(Math.abs(tx.cents)/100).toFixed(2):''}"></label>
+      <label>Date<input required type="date" name="date" value="${escapeBills(date)}"></label>
+      <label>Comment<input name="note" maxlength="2000" placeholder="${spend?'What did you use it for?':'Bottle return'}" value="${escapeBills(tx?.note)}"></label>
+      <nav><button type="submit" class="primary">Save</button><button type="button" data-action="cancel">Cancel</button>
+      ${this.mode==='wallet-edit'?'<button type="button" data-action="wallet-delete">Delete</button>':''}</nav></form>`;
+  }
   payerRow(name='', people=1){
     return `<div class="payer-row"><label>Payer name<input required maxlength="80" data-name value="${escapeBills(name)}"></label>
       <label>People covered<input required type="number" min="1" max="1000" data-count value="${people}"></label>
       <button type="button" data-action="drop-payer" aria-label="Remove payer">Remove</button></div>`;
   }
   form(){
+    if(this.mode?.startsWith('wallet-'))return this.walletForm();
     const settings=this.mode==='settings', bill=this.data.bills[this.key];
     const defaults=this.data.weights;
     let fields;
@@ -116,7 +156,7 @@ class HouseholdBillsCard extends HTMLElement {
   }
   updatePreview(){
     const form=this.root.querySelector('form');
-    if(!form)return;
+    if(!form || this.mode?.startsWith('wallet-'))return;
     const preview=form.querySelector('[data-preview]');
     if(this.mode==='settings'){
       const covered=[...form.querySelectorAll('[data-count]')].reduce((sum,i)=>sum+Number(i.value),0);
@@ -179,7 +219,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--primary-color);
 .arrow:hover,.entry:hover{background:var(--secondary-background-color);filter:brightness(1.12)}
 .total{padding:16px;border-inline-start:4px solid var(--primary-color);background:color-mix(in srgb,var(--primary-color) 9%,var(--card-background-color))}
 .total b{font-size:1.8em;letter-spacing:-.03em}
-.columns{gap:10px;margin:16px 0}
+.wallet{border:1px solid var(--divider-color);border-radius:12px;padding:12px}.wallet h3{margin:0}.wallet summary{cursor:pointer}.columns{gap:10px;margin:16px 0}
 .columns section{min-width:0;padding:12px;border:1px solid var(--divider-color);border-radius:12px}
 .columns h3{margin:0 0 8px}
 .line{padding:6px 0;overflow-wrap:anywhere}
@@ -220,6 +260,13 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--primary-color);
       this.updatePreview();
       return;
     }
+    if(action==='wallet-delete'){
+      if(window.confirm('Delete this Re-turn transaction?'))await this.change('wallet_remove',{key:this.key});
+      return;
+    }
+    if(['wallet-add','wallet-spend','wallet-edit'].includes(action)){
+      this.error='';this.walletDraft=null;this.key=target.dataset.id || null;this.mode=action;this.render();return;
+    }
     if(action==='refresh'){await this.load();return;}
     if(action==='remove'){
       if(window.confirm('Delete this entry?'))await this.change('remove',{key:this.key});return;
@@ -235,6 +282,12 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--primary-color);
   async save(e){
     e.preventDefault();if(this.busy)return;
     const form=e.target,f=new FormData(form), weights=Object.create(null);
+    if(this.mode.startsWith('wallet-')){
+      const spend=this.mode==='wallet-spend'||(this.mode==='wallet-edit' && this.data.wallet[this.key].cents<0);
+      this.key ||= billKey();
+      await this.change('wallet_save',{key:this.key,date:f.get('date'),note:f.get('note'),cents:Math.round(Number(f.get('amount'))*100)*(spend?-1:1)});
+      return;
+    }
     for(const input of form.querySelectorAll('[data-payer]'))if(+input.value)weights[input.dataset.payer]=+input.value;
     const error=this.root.querySelector('[role=alert]');
     if(this.mode==='settings'){
@@ -250,7 +303,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--primary-color);
       await this.change('settings',{weights});return;
     }
     if(!Object.keys(weights).length){error.textContent='Choose at least one payer.';return;}
-    this.key ||= crypto.randomUUID?.() || Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');
+    this.key ||= billKey();
     await this.change('save',{key:this.key,weights,name:f.get('billName'),printer_cents:Math.round(Number(f.get('printer'))*100),printer_payer:f.get('printerPayer'),date:f.get('date'),category:(f.get('category')==='Other' && f.get('customCategory')?.trim()) || f.get('category'),note:f.get('note'),cents:Math.round(Number(f.get('amount'))*100)*(f.get('kind')==='Credit'?-1:1)});
   }
   async change(action,fields){

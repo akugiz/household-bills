@@ -10,7 +10,7 @@ from homeassistant.components.http import StaticPathConfig
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.storage import Store
 
-from .ledger import DEFAULT, bill, weights
+from .ledger import DEFAULT, bill, update_wallet, weights
 
 DOMAIN = "household_bills"
 CONFIG_SCHEMA = cv.empty_config_schema(DOMAIN)
@@ -20,7 +20,7 @@ async def async_setup(hass, config):
     url = "/household_bills/household-bills.js"
     card = Path(__file__).parent / "www" / "household-bills.js"
     await hass.http.async_register_static_paths([StaticPathConfig(url, str(card), False)])
-    frontend.add_extra_js_url(hass, url + "?v=0.3.4")
+    frontend.add_extra_js_url(hass, url + "?v=0.4.0")
     store = Store(hass, 1, DOMAIN)
     state = await store.async_load() or copy.deepcopy(DEFAULT)
     lock = asyncio.Lock()
@@ -33,7 +33,7 @@ async def async_setup(hass, config):
     @websocket_api.websocket_command({
         vol.Required("type"): DOMAIN + "/change",
         vol.Required("version"): int,
-        vol.Required("action"): vol.In(["settings", "save", "remove"]),
+        vol.Required("action"): vol.In(["settings", "save", "remove", "wallet_save", "wallet_remove"]),
         vol.Required("fields"): dict,
     })
     @websocket_api.require_admin
@@ -51,7 +51,10 @@ async def async_setup(hass, config):
                     new["weights"] = weights(fields["weights"])
                 else:
                     key = str(UUID(fields["key"]))
-                    if msg["action"] == "remove":
+                    if msg["action"] in ("wallet_save", "wallet_remove"):
+                        transaction = fields if msg["action"] == "wallet_save" else None
+                        new["wallet"] = update_wallet(new.get("wallet", {}), key, transaction)
+                    elif msg["action"] == "remove":
                         del new["bills"][key]
                     else:
                         new["bills"][key] = bill(fields)

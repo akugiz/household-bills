@@ -51,3 +51,28 @@ def bill(fields):
         extra = {"printer_cents": printer, "printer_payer": payer}
     return dict(date=day, name=name.strip(), cents=cents, category=category.strip(), note=note,
                 weights=split, amounts=amounts, **extra)
+
+
+def update_wallet(transactions, key, fields):
+    """Validate the resulting end-of-day balances before accepting the edit."""
+    updated = transactions.copy()
+    if fields is None:
+        del updated[key]
+    else:
+        day = date.fromisoformat(fields["date"]).isoformat()
+        cents, note = fields["cents"], fields["note"]
+        if type(cents) is not int or not 0 < abs(cents) <= 10000000000:
+            raise ValueError("Enter a nonzero amount.")
+        if not isinstance(note, str) or len(note) > 2000:
+            raise ValueError("Keep the comment under 2001 characters.")
+        updated[key] = dict(date=day, cents=cents, note=note)
+    daily = {}
+    for tx in updated.values():
+        day = tx["date"]
+        daily[day] = daily.get(day, 0) + tx["cents"]
+    balance = 0
+    for day in sorted(daily):
+        balance += daily[day]
+        if balance < 0:
+            raise ValueError(f"Insufficient Re-turn balance on {day}.")
+    return updated

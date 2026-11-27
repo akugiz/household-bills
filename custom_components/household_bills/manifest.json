@@ -1,7 +1,7 @@
 {
   "domain": "household_bills",
   "name": "Household Bills",
-  "version": "0.4.5",
+  "version": "0.4.6",
   "documentation": "https://github.com/akugiz/household-bills",
   "requirements": [],
   "codeowners": [

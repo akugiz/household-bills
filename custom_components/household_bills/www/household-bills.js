@@ -147,7 +147,10 @@ class HouseholdBillsCard extends HTMLElement {
     this.render();
   }
   summary(title,amounts,details=new Map()){
-    return '<section><h3>'+title+'</h3>'+Array.from(amounts,([name,cents])=>'<div class="line"><span>'+escapeBills(name)+(details.get(name)||[]).map(line=>'<small>'+escapeBills(line)+'</small>').join('')+'</span><strong>'+euroBills(cents)+'</strong></div>').join('')+'</section>';
+    return '<section><h3>'+title+'</h3>'+Array.from(amounts,([name,cents])=>
+      '<div class="summary-row"><span>'+escapeBills(name)+'</span><strong>'+euroBills(cents)+'</strong>'+
+      (details.get(name)||[]).map(line=>'<small>'+escapeBills(line)+'</small>').join('')+'</div>'
+    ).join('')+'</section>';
   }
   billTypes(includeRemoved=false){
     const removed=new Map(Object.entries(this.data.removed_types || {}));
@@ -189,7 +192,14 @@ class HouseholdBillsCard extends HTMLElement {
     sections.actions='<nav><button class="primary" data-action="new">'+this.label('add_bill')+'</button><button data-action="settings">'+this.label('settings')+'</button><button data-action="refresh">'+this.label('refresh')+'</button></nav>';
     if(entries.length){
       sections.payers=this.summary(this.label('payers'),payers);
-      sections.categories=this.summary(this.label('categories'),Array.from(categories,([key,value])=>[types.get(key),value]),new Map([[types.get('Electricity'),Array.from(printerPayers,([name,cents])=>printerCharge(name,cents))]])) ;
+      const details=new Map();
+      if(printerPayers.size){
+        const lines=Array.from(printerPayers,([name,cents])=>printerCharge(name,cents));
+        const printerTotal=[...printerPayers.values()].reduce((sum,cents)=>sum+cents,0);
+        lines.push('Left to split: '+euroBills(categories.get('Electricity')-printerTotal));
+        details.set(types.get('Electricity'),lines);
+      }
+      sections.categories=this.summary(this.label('categories'),Array.from(categories,([key,value])=>[types.get(key),value]),details);
     }
     sections.wallet=this.walletOverview(prefix);
     if(!entries.length)sections.list='<p>No bills for this period.</p>';
@@ -198,7 +208,7 @@ class HouseholdBillsCard extends HTMLElement {
       for(const [,b] of entries){const m=b.date.slice(0,7);months.set(m,(months.get(m)||0)+b.cents);}
       sections.list='<h3>'+this.label('months')+'</h3>'+Array.from(months,([m,v])=>'<button class="entry" data-action="open-month" data-id="'+escapeBills(m)+'">'+m+'<strong>'+euroBills(v)+'</strong></button>').join('');
     }
-    else sections.list='<h3>'+this.label('entries')+'</h3>'+entries.map(([id,b])=>'<button class="entry" data-action="edit" data-id="'+escapeBills(id)+'"><span>'+escapeBills(b.name || types.get(b.category))+(b.printer_cents?'<small>'+escapeBills(printerCharge(b.printer_payer,b.printer_cents))+'</small>':'')+'<small>'+escapeBills(b.date)+' '+escapeBills(b.note)+'</small></span><strong>'+euroBills(b.cents)+'</strong></button>').join('');
+    else sections.list='<h3>'+this.label('entries')+'</h3>'+entries.map(([id,b])=>'<button class="entry" data-action="edit" data-id="'+escapeBills(id)+'"><span>'+escapeBills(b.name || types.get(b.category))+(b.printer_cents?'<small>'+escapeBills(printerCharge(b.printer_payer,b.printer_cents))+'</small><small>Left to split: '+euroBills(b.cents-b.printer_cents)+'</small>':'')+'<small>'+escapeBills(b.date)+' '+escapeBills(b.note)+'</small></span><strong>'+euroBills(b.cents)+'</strong></button>').join('');
     const output=[];
     const order=this.order || defaultOrder;
     for(let i=0;i<order.length;i++){
@@ -350,6 +360,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--primary-color);
 .type-row{display:flex;align-items:center;gap:8px}.type-row label{flex:1;min-width:0}.wallet{border:1px solid var(--divider-color);border-radius:12px;padding:12px}.wallet h3{margin:0}.wallet summary{cursor:pointer}.columns{gap:10px;margin:16px 0}
 .columns section{min-width:0;padding:12px;border:1px solid var(--divider-color);border-radius:12px}
 .columns h3{margin:0 0 8px}
+.summary-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 6px;padding:6px 0;overflow-wrap:anywhere}.summary-row small{grid-column:1/-1}.summary-row strong{text-align:end}
 .line{padding:6px 0;overflow-wrap:anywhere}
 .entry{border-radius:0;padding:10px 4px;line-height:1.4}
 .entry small{margin-top:2px}

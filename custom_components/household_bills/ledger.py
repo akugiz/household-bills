@@ -34,6 +34,9 @@ def bill(fields):
         raise ValueError("Enter a category (up to 80 characters).")
     if not isinstance(note, str) or len(note) > 2000:
         raise ValueError("Keep the comment under 2001 characters.")
+    name = fields.get("name", "")
+    if not isinstance(name, str) or len(name) > 80:
+        raise ValueError("Keep the bill name to 80 characters or fewer.")
     split = weights(fields["weights"])
     printer = fields.get("printer_cents", 0)
     if type(printer) is not int or printer < 0 or printer > max(0, cents):
@@ -46,5 +49,5 @@ def bill(fields):
             raise ValueError("Choose a printer payer for this electricity bill.")
         amounts[payer] = amounts.get(payer, 0) + printer
         extra = {"printer_cents": printer, "printer_payer": payer}
-    return dict(date=day, cents=cents, category=category.strip(), note=note,
+    return dict(date=day, name=name.strip(), cents=cents, category=category.strip(), note=note,
                 weights=split, amounts=amounts, **extra)

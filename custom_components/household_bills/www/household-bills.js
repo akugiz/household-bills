@@ -10,7 +10,74 @@ function localBillsDate() {
 function billKey(){
   return crypto.randomUUID?.() || Array.from(crypto.getRandomValues(new Uint8Array(16)), x=>x.toString(16).padStart(2,'0')).join('');
 }
+const billsLabelGroups = {
+  "Headings": {
+    "title": "Household bills",
+    "total": "Total after credits",
+    "payers": "Who owes what",
+    "categories": "Categories",
+    "entries": "Entries",
+    "months": "Months"
+  },
+  "Navigation and buttons": {
+    "month": "Month",
+    "year": "Year",
+    "add_bill": "Add bill or credit",
+    "settings": "Household settings",
+    "refresh": "Refresh"
+  },
+  "Re-turn": {
+    "wallet": "Re-turn balance",
+    "opening": "Carried in",
+    "added": "Added",
+    "spent": "Spent",
+    "refund": "Add refund",
+    "spend": "Record spending",
+    "transactions": "Transactions"
+  }
+};
+const billsDefaultLabels = Object.assign({}, ...Object.values(billsLabelGroups));
+
+class HouseholdBillsEditor extends HTMLElement {
+  constructor(){
+    super();
+    this.root=this.attachShadow({mode:'open'});
+    this.root.innerHTML=`<style>
+      label{display:grid;gap:4px;margin:12px 0;color:var(--secondary-text-color)}
+      input{box-sizing:border-box;width:100%;font:inherit;padding:10px;border-radius:8px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color)}
+      summary{cursor:pointer;font-weight:600;padding:10px 0}
+    </style>`+Object.entries(billsLabelGroups).map(([group,fields],index)=>
+      `<details ${index===0?'open':''}><summary>${group}</summary>${Object.entries(fields).map(([key,label])=>
+        `<label>${key==='title'?'Card title':label}<input data-key="${key}" placeholder="${label}"></label>`).join('')}</details>`
+    ).join('');
+    this.root.addEventListener('input',event=>{
+      const key=event.target.dataset.key;
+      if(!key)return;
+      const config={...this.config};
+      const target=key==='title'?config:{...config.labels};
+      if(event.target.value.trim())target[key]=event.target.value;
+      else delete target[key];
+      if(key!=='title'){
+        if(Object.keys(target).length)config.labels=target;
+        else delete config.labels;
+      }
+      this.config=config;
+      this.dispatchEvent(new CustomEvent('config-changed',{detail:{config},bubbles:true,composed:true}));
+    });
+  }
+  setConfig(config){
+    this.config=config;
+    for(const input of this.root.querySelectorAll('[data-key]')){
+      const key=input.dataset.key;
+      const value=(key==='title'?config.title:config.labels?.[key]) ?? '';
+      if(input.value!==value)input.value=value;
+    }
+  }
+}
+if(!customElements.get('household-bills-editor'))customElements.define('household-bills-editor',HouseholdBillsEditor);
+
 class HouseholdBillsCard extends HTMLElement {
+  static getConfigElement(){return document.createElement('household-bills-editor');}
   static getStubConfig(){ return {}; }
   constructor(){
     super();
@@ -37,7 +104,8 @@ class HouseholdBillsCard extends HTMLElement {
       }
     });
   }
-  setConfig(config){this.titleText=config.title || 'Household bills';this.render();}
+  label(key){return escapeBills(this.labels?.[key]?.trim?.() || billsDefaultLabels[key]);}
+  setConfig(config){this.labels=config.labels;this.titleText=config.title || 'Household bills';this.render();}
   set hass(value){
     const changed=this.ha?.connection!==value.connection;
     this.ha=value;
@@ -79,24 +147,24 @@ class HouseholdBillsCard extends HTMLElement {
     const monthView=this.view==='month';
     const unit=monthView?'month':'year';
     const tabs=['month','year'].map(view=>
-      `<button data-action="${view}" aria-pressed="${view===this.view}">${view==='month'?'Month':'Year'}</button>`
+      `<button data-action="${view}" aria-pressed="${view===this.view}">${this.label(view)}</button>`
     ).join('');
     const arrow=(action,label,icon)=>`<button class="arrow" data-action="${action}" aria-label="${label} ${unit}" title="${label} ${unit}"><ha-icon icon="mdi:chevron-${icon}" aria-hidden="true"></ha-icon></button>`;
     let html=`<nav class="period-bar" aria-label="Billing period"><div class="tabs">${tabs}</div>
       <div class="stepper">${arrow('prev','Previous','left')}
         <input aria-label="Select ${unit}" name="period" type="${monthView?'month':'number'}" min="${monthView?'0001-01':'1'}" max="${monthView?'9999-12':'9999'}" value="${escapeBills(prefix)}">
         ${arrow('next','Next','right')}</div></nav>`;
-    html+='<div class="total"><span>Total after credits</span><b>'+euroBills(total)+'</b></div>';
-    html+='<nav><button class="primary" data-action="new">Add bill or credit</button><button data-action="settings">Household settings</button><button data-action="refresh">Refresh</button></nav>';
-    if(entries.length)html+='<div class="columns">'+this.summary('Who owes what',payers)+this.summary('Categories',Array.from(categories,([key,value])=>[types.get(key),value]),new Map([[types.get('Electricity'),Array.from(printerPayers,([name,cents])=>printerCharge(name,cents))]]))+'</div>';
+    html+='<div class="total"><span>'+this.label('total')+'</span><b>'+euroBills(total)+'</b></div>';
+    html+='<nav><button class="primary" data-action="new">'+this.label('add_bill')+'</button><button data-action="settings">'+this.label('settings')+'</button><button data-action="refresh">'+this.label('refresh')+'</button></nav>';
+    if(entries.length)html+='<div class="columns">'+this.summary(this.label('payers'),payers)+this.summary(this.label('categories'),Array.from(categories,([key,value])=>[types.get(key),value]),new Map([[types.get('Electricity'),Array.from(printerPayers,([name,cents])=>printerCharge(name,cents))]]))+'</div>';
     html+=this.walletOverview(prefix);
     if(!entries.length)return html+'<p>No bills for this period.</p>';
     if(this.view==='year'){
       const months=new Map();
       for(const [,b] of entries){const m=b.date.slice(0,7);months.set(m,(months.get(m)||0)+b.cents);}
-      return html+'<h3>Months</h3>'+Array.from(months,([m,v])=>'<button class="entry" data-action="open-month" data-id="'+escapeBills(m)+'">'+m+'<strong>'+euroBills(v)+'</strong></button>').join('');
+      return html+'<h3>'+this.label('months')+'</h3>'+Array.from(months,([m,v])=>'<button class="entry" data-action="open-month" data-id="'+escapeBills(m)+'">'+m+'<strong>'+euroBills(v)+'</strong></button>').join('');
     }
-    return html+'<h3>Entries</h3>'+entries.map(([id,b])=>'<button class="entry" data-action="edit" data-id="'+escapeBills(id)+'"><span>'+escapeBills(b.name || types.get(b.category))+(b.printer_cents?'<small>'+escapeBills(printerCharge(b.printer_payer,b.printer_cents))+'</small>':'')+'<small>'+escapeBills(b.date)+' '+escapeBills(b.note)+'</small></span><strong>'+euroBills(b.cents)+'</strong></button>').join('');
+    return html+'<h3>'+this.label('entries')+'</h3>'+entries.map(([id,b])=>'<button class="entry" data-action="edit" data-id="'+escapeBills(id)+'"><span>'+escapeBills(b.name || types.get(b.category))+(b.printer_cents?'<small>'+escapeBills(printerCharge(b.printer_payer,b.printer_cents))+'</small>':'')+'<small>'+escapeBills(b.date)+' '+escapeBills(b.note)+'</small></span><strong>'+euroBills(b.cents)+'</strong></button>').join('');
   }
   walletOverview(prefix){
     const transactions=Object.entries(this.data.wallet || {});
@@ -110,16 +178,16 @@ class HouseholdBillsCard extends HTMLElement {
       rows.push([id,tx]);
     }
     rows.sort((a,b)=>b[1].date.localeCompare(a[1].date));
-    return `<section class="wallet"><div class="line"><h3>Re-turn balance</h3><strong>${euroBills(opening+added-spent)}</strong></div>
-      <small>Carried in ${euroBills(opening)} · Added ${euroBills(added)} · Spent ${euroBills(spent)}</small>
-      <nav><button data-action="wallet-add">+ Add refund</button><button data-action="wallet-spend">− Record spending</button></nav>
-      ${rows.length?`<details><summary>Transactions (${rows.length})</summary>${rows.map(([id,tx])=>`<button class="entry" data-action="wallet-edit" data-id="${escapeBills(id)}"><span>${escapeBills(tx.note || (tx.cents>0?'Bottle refund':'Spending'))}<small>${escapeBills(tx.date)}</small></span><strong>${tx.cents>0?'+':''}${euroBills(tx.cents)}</strong></button>`).join('')}</details>`:''}</section>`;
+    return `<section class="wallet"><div class="line"><h3>${this.label('wallet')}</h3><strong>${euroBills(opening+added-spent)}</strong></div>
+      <small>${this.label('opening')} ${euroBills(opening)} · ${this.label('added')} ${euroBills(added)} · ${this.label('spent')} ${euroBills(spent)}</small>
+      <nav><button data-action="wallet-add">+ ${this.label('refund')}</button><button data-action="wallet-spend">− ${this.label('spend')}</button></nav>
+      ${rows.length?`<details><summary>${this.label('transactions')} (${rows.length})</summary>${rows.map(([id,tx])=>`<button class="entry" data-action="wallet-edit" data-id="${escapeBills(id)}"><span>${escapeBills(tx.note || (tx.cents>0?'Bottle refund':'Spending'))}<small>${escapeBills(tx.date)}</small></span><strong>${tx.cents>0?'+':''}${euroBills(tx.cents)}</strong></button>`).join('')}</details>`:''}</section>`;
   }
   walletForm(){
     const tx=this.data.wallet?.[this.key] || this.walletDraft;
     const spend=this.mode==='wallet-spend'||(this.mode==='wallet-edit' && tx?.cents<0);
     const date=tx?.date || (this.period===localBillsDate().slice(0,7)?localBillsDate():this.period+'-01');
-    return `<form><h3>Re-turn · ${spend?'Record spending':'Add refund'}</h3>
+    return `<form><h3>Re-turn · ${this.label(spend?'spend':'refund')}</h3>
       <label>Amount (€)<input required name="amount" type="number" min="0.01" max="100000000" step="0.01" value="${tx?.cents?(Math.abs(tx.cents)/100).toFixed(2):''}"></label>
       <label>Date<input required type="date" name="date" value="${escapeBills(date)}"></label>
       <label>Comment<input name="note" maxlength="2000" placeholder="${spend?'What did you use it for?':'Bottle return'}" value="${escapeBills(tx?.note)}"></label>
@@ -164,7 +232,7 @@ class HouseholdBillsCard extends HTMLElement {
         <h3>Split this entry</h3><p>Use the household split, or leave someone out by setting their count to 0.</p>
         ${names.map(n=>`<label>${escapeBills(n)} · people covered<input data-payer="${escapeBills(n)}" type="number" min="0" max="1000" required value="${Object.hasOwn(split,n)?split[n]:0}"></label>`).join('')}`;
     }
-    return `<form><h3>${settings?'Household settings':bill?'Edit entry':'New entry'}</h3>${fields}
+    return `<form><h3>${settings?this.label('settings'):bill?'Edit entry':'New entry'}</h3>${fields}
       <div data-preview aria-live="polite"></div><nav><button class="primary" type="submit">Save</button>
       <button type="button" data-action="cancel">Cancel</button>${bill&&!settings?'<button type="button" data-action="remove">Delete</button>':''}</nav></form>`;
   }

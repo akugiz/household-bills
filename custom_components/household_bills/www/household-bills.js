@@ -77,7 +77,7 @@ class HouseholdBillsCard extends HTMLElement {
         <button type="button" data-action="add-payer">Add payer</button>`;
     }else{
       const split=bill?.weights || defaults;
-      const names=[...new Set([...Object.keys(defaults),...Object.keys(split)])];
+      const names=[...new Set([...Object.keys(defaults),...Object.keys(split),...(bill?.printer_payer?[bill.printer_payer]:[])])];
       const date=bill?.date || (this.period===localBillsDate().slice(0,7)?localBillsDate():this.period+'-01');
       const categories=[...new Set(['Electricity','Internet','Waste','Printers','Server','Other','Re-turn',...Object.values(this.data.bills).map(b=>b.category)])];
       fields=`<label>Bill type<select required name="category"><option value="">Choose bill type</option>${categories.map(c=>`<option ${c===bill?.category?'selected':''}>${escapeBills(c)}</option>`).join('')}</select></label>
@@ -85,6 +85,10 @@ class HouseholdBillsCard extends HTMLElement {
         <label>Amount (€)<input required type="number" min="0.01" max="100000000" step="0.01" name="amount" value="${bill?(Math.abs(bill.cents)/100).toFixed(2):''}"></label>
         <label>Date<input required type="date" name="date" value="${escapeBills(date)}"></label>
         <label>Entry type<select name="kind"><option>Bill</option><option ${bill?.cents<0?'selected':''}>Credit</option></select></label>
+        <fieldset data-printer><legend>3D printer electricity</legend>
+          <label>Printer cost already included in this bill (€)<input name="printer" type="number" min="0" step="0.01" placeholder="0.00" value="${bill?.printer_cents?(bill.printer_cents/100).toFixed(2):''}"></label>
+          <label>Who pays for the printer?<select name="printerPayer"><option value="">Choose payer</option>${names.map(n=>`<option ${n===bill?.printer_payer?'selected':''}>${escapeBills(n)}</option>`).join('')}</select></label>
+        </fieldset>
         <label>Comment<input name="note" maxlength="2000" value="${escapeBills(bill?.note||'')}"></label>
         <h3>Split this entry</h3><p>Use the household split, or leave someone out by setting their count to 0.</p>
         ${names.map(n=>`<label>${escapeBills(n)} · people covered<input data-payer="${escapeBills(n)}" type="number" min="0" max="1000" required value="${Object.hasOwn(split,n)?split[n]:0}"></label>`).join('')}`;
@@ -103,9 +107,17 @@ class HouseholdBillsCard extends HTMLElement {
       return;
     }
     const shares=[...form.querySelectorAll('[data-payer]')].map(i=>({name:i.dataset.payer,w:Number(i.value)})).filter(p=>p.w>0);
-    const cents=Math.round(Number(form.elements.amount.value)*100);
+    const elements=form.elements;
+    const enabled=elements.category.value==='Electricity' && elements.kind.value==='Bill';
+    const group=form.querySelector('[data-printer]');
+    group.hidden=group.disabled=!enabled;
+    const gross=Math.round(Number(elements.amount.value)*100);
+    const printer=enabled?Math.round(Number(elements.printer.value)*100):0;
+    elements.printer.max=elements.amount.value || '100000000';
+    elements.printerPayer.required=enabled && printer>0;
+    const cents=gross-printer;
     const total=shares.reduce((sum,p)=>sum+p.w,0);
-    if(!total||!cents||!form.elements.amount.validity.valid){preview.textContent='';return;}
+    if(!total||!gross||!elements.amount.validity.valid||(enabled && (!elements.printer.validity.valid || !elements.printerPayer.validity.valid))){preview.textContent='';return;}
     for(const p of shares){
       p.cents=Math.floor(cents*p.w/total);
       p.remainder=cents*p.w%total;
@@ -113,7 +125,12 @@ class HouseholdBillsCard extends HTMLElement {
     const leftover=cents-shares.reduce((sum,p)=>sum+p.cents,0);
     for(const p of [...shares].sort((a,b)=>b.remainder-a.remainder).slice(0,leftover))p.cents++;
     const sign=form.elements.kind.value==='Credit'?-1:1;
-    preview.innerHTML=this.summary('Split preview',shares.map(p=>[p.name,sign*p.cents]));
+    const amounts=new Map(shares.map(p=>[p.name,sign*p.cents]));
+    if(printer){
+      const owner=elements.printerPayer.value;
+      amounts.set(owner,(amounts.get(owner)||0)+printer);
+    }
+    preview.innerHTML=(printer?'<p>Shared electricity: '+euroBills(cents)+' · Printer: '+euroBills(printer)+'</p>':'')+this.summary('Split preview',amounts);
   }
   render(){
     if(!this.root)return;
@@ -160,7 +177,7 @@ class HouseholdBillsCard extends HTMLElement {
     }
     if(!Object.keys(weights).length){error.textContent='Choose at least one payer.';return;}
     this.key ||= crypto.randomUUID?.() || Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');
-    await this.change('save',{key:this.key,weights,date:f.get('date'),category:(f.get('category')==='Other' && f.get('customCategory')?.trim()) || f.get('category'),note:f.get('note'),cents:Math.round(Number(f.get('amount'))*100)*(f.get('kind')==='Credit'?-1:1)});
+    await this.change('save',{key:this.key,weights,printer_cents:Math.round(Number(f.get('printer'))*100),printer_payer:f.get('printerPayer'),date:f.get('date'),category:(f.get('category')==='Other' && f.get('customCategory')?.trim()) || f.get('category'),note:f.get('note'),cents:Math.round(Number(f.get('amount'))*100)*(f.get('kind')==='Credit'?-1:1)});
   }
   async change(action,fields){
     this.busy=true;

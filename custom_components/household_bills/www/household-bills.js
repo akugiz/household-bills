@@ -77,9 +77,9 @@ class HouseholdBillsCard extends HTMLElement {
         ${arrow('next','Next','right')}</div></nav>`;
     html+='<div class="total"><span>Total after credits</span><b>'+euroBills(total)+'</b></div>';
     html+='<nav><button class="primary" data-action="new">Add bill or credit</button><button data-action="settings">Household settings</button><button data-action="refresh">Refresh</button></nav>';
+    if(entries.length)html+='<div class="columns">'+this.summary('Who owes what',payers)+this.summary('Categories',categories,new Map([['Electricity',Array.from(printerPayers,([name,cents])=>printerCharge(name,cents))]]))+'</div>';
     html+=this.walletOverview(prefix);
     if(!entries.length)return html+'<p>No bills for this period.</p>';
-    html+='<div class="columns">'+this.summary('Who owes what',payers)+this.summary('Categories',categories,new Map([['Electricity',Array.from(printerPayers,([name,cents])=>printerCharge(name,cents))]]))+'</div>';
     if(this.view==='year'){
       const months=new Map();
       for(const [,b] of entries){const m=b.date.slice(0,7);months.set(m,(months.get(m)||0)+b.cents);}

@@ -18,8 +18,8 @@ class HouseholdBillsCard extends HTMLElement {
       if(e.target.name==='category' && e.target.value==='Re-turn')e.target.form.elements.kind.value='Credit';
       if(e.target.name==='category')e.target.form.querySelector('[data-custom-category]').hidden=e.target.value!=='Other';
       this.updatePreview();
-      if(e.target.name==='period' && e.target.value){
-        this.period = this.view==='year' ? e.target.value+'-01' : e.target.value;
+      if(e.target.name==='period' && e.target.value && e.target.validity.valid){
+        this.period = this.view==='year' ? e.target.value.padStart(4,'0')+this.period.slice(4) : e.target.value;
         this.render();
       }
     });
@@ -48,7 +48,16 @@ class HouseholdBillsCard extends HTMLElement {
       categories.set(b.category,(categories.get(b.category)||0)+b.cents);
       for(const [n,v] of Object.entries(b.amounts))payers.set(n,(payers.get(n)||0)+v);
     }
-    let html='<nav>'+['month','year'].map(v=>'<button data-action="'+v+'" aria-pressed="'+(v===this.view)+'">'+(v==='month'?'Month':'Year')+'</button>').join('')+'<input aria-label="Period" name="period" type="'+(this.view==='month'?'month':'number')+'" value="'+escapeBills(prefix)+'"></nav>';
+    const monthView=this.view==='month';
+    const unit=monthView?'month':'year';
+    const tabs=['month','year'].map(view=>
+      `<button data-action="${view}" aria-pressed="${view===this.view}">${view==='month'?'Month':'Year'}</button>`
+    ).join('');
+    const arrow=(action,label,icon)=>`<button class="arrow" data-action="${action}" aria-label="${label} ${unit}" title="${label} ${unit}"><ha-icon icon="mdi:chevron-${icon}" aria-hidden="true"></ha-icon></button>`;
+    let html=`<nav class="period-bar" aria-label="Billing period"><div class="tabs">${tabs}</div>
+      <div class="stepper">${arrow('prev','Previous','left')}
+        <input aria-label="Select ${unit}" name="period" type="${monthView?'month':'number'}" min="${monthView?'0001-01':'1'}" max="${monthView?'9999-12':'9999'}" value="${escapeBills(prefix)}">
+        ${arrow('next','Next','right')}</div></nav>`;
     html+='<div class="total"><span>Total after credits</span><b>'+euroBills(total)+'</b></div>';
     html+='<nav><button class="primary" data-action="new">Add bill or credit</button><button data-action="settings">Household settings</button><button data-action="refresh">Refresh</button></nav>';
     if(!entries.length)return html+'<p>No entries for this period.</p>';
@@ -134,14 +143,71 @@ class HouseholdBillsCard extends HTMLElement {
   }
   render(){
     if(!this.root)return;
-    this.root.innerHTML='<style>:host{display:block}ha-card{display:block;padding:18px;color:var(--primary-text-color)}h2,h3{margin:0 0 12px}h3{font-size:1em;margin-top:16px}nav,.line,.entry,.total{display:flex;align-items:center;gap:8px;flex-wrap:wrap}nav{margin:12px 0}button,input,select{font:inherit;color:inherit;border:1px solid var(--divider-color,#999);background:var(--card-background-color);border-radius:8px;padding:7px;min-width:0}button{cursor:pointer}.primary,button[aria-pressed=true]{background:var(--primary-color);color:var(--text-primary-color,white)}.total,.entry,.line{justify-content:space-between}.total{padding:12px;background:var(--secondary-background-color);border-radius:10px}.total b{font-size:1.5em}.columns{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:14px}.line,.entry{padding:6px 0}.entry{border:0;border-bottom:1px solid var(--divider-color);width:100%;text-align:left}.entry span{flex:1;overflow-wrap:anywhere}small{display:block;color:var(--secondary-text-color)}label{display:grid;gap:4px;margin:8px 0}p{font-size:.9em}  [hidden]{display:none!important}.payer-row{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) auto;gap:6px;align-items:end}.payer-row button{margin-bottom:8px}[data-preview]{margin-top:12px;padding:8px;background:var(--secondary-background-color);border-radius:8px}[data-preview]:empty{display:none}[role=alert]{color:var(--error-color)}</style><ha-card><h2>'+escapeBills(this.titleText || 'Household bills')+'</h2><div role="alert">'+escapeBills(this.error)+'</div>'+(this.data?(this.mode?this.form():this.overview()):'<button data-action="refresh">Load bills</button>')+'</ha-card>';
+    this.root.innerHTML=`<style>:host{display:block}ha-card{display:block;padding:18px;color:var(--primary-text-color)}h2,h3{margin:0 0 12px}h3{font-size:1em;margin-top:16px}
+nav,.line,.entry,.total{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+nav{margin:12px 0}button,input,select{font:inherit;color:inherit;border:1px solid var(--divider-color,#999);background:var(--card-background-color);border-radius:8px;padding:7px;min-width:0}button{cursor:pointer}
+.primary,button[aria-pressed=true]{background:var(--primary-color);color:var(--text-primary-color,white)}
+.total,.entry,.line{justify-content:space-between}
+.total{padding:12px;background:var(--secondary-background-color);border-radius:10px}
+.total b{font-size:1.5em}
+.columns{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:14px}
+.line,.entry{padding:6px 0}
+.entry{border:0;border-bottom:1px solid var(--divider-color);width:100%;text-align:left}
+.entry span{flex:1;overflow-wrap:anywhere}small{display:block;color:var(--secondary-text-color)}label{display:grid;gap:4px;margin:8px 0}p{font-size:.9em}  [hidden]{display:none!important}
+.payer-row{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) auto;gap:6px;align-items:end}
+.payer-row button{margin-bottom:8px}[data-preview]{margin-top:12px;padding:8px;background:var(--secondary-background-color);border-radius:8px}[data-preview]:empty{display:none}[role=alert]{color:var(--error-color)}
+:host{container-type:inline-size;font-variant-numeric:tabular-nums}
+h2{font-size:1.32rem;letter-spacing:-.02em}
+.period-bar{justify-content:space-between;gap:8px;margin:12px 0 16px}
+.tabs,.stepper{display:inline-flex;align-items:center;max-width:100%;padding:3px;border-radius:12px;background:var(--secondary-background-color)}
+.tabs button,.stepper button,.stepper input{border:0;background:transparent}
+.tabs button{padding:8px 12px;color:var(--secondary-text-color)}
+.tabs button[aria-pressed=true]{color:var(--primary-text-color);background:var(--card-background-color);box-shadow:0 1px 4px #0002;font-weight:600}
+.stepper input{width:10em;text-align:center}
+.stepper input[type=number]{width:6em}
+.arrow{width:38px;height:38px;display:grid;place-items:center;color:var(--primary-color)}
+.arrow ha-icon{--mdc-icon-size:22px}
+button:focus-visible,input:focus-visible{outline:2px solid var(--primary-color);outline-offset:1px}
+.arrow:hover,.entry:hover{background:var(--secondary-background-color);filter:brightness(1.12)}
+.total{padding:16px;border-inline-start:4px solid var(--primary-color);background:color-mix(in srgb,var(--primary-color) 9%,var(--card-background-color))}
+.total b{font-size:1.8em;letter-spacing:-.03em}
+.columns{gap:10px;margin:16px 0}
+.columns section{min-width:0;padding:12px;border:1px solid var(--divider-color);border-radius:12px}
+.columns h3{margin:0 0 8px}
+.line{padding:6px 0;overflow-wrap:anywhere}
+.entry{border-radius:0;padding:10px 4px;line-height:1.4}
+.entry small{margin-top:2px}
+@container(max-width:360px){.period-bar{align-items:flex-start}.columns{grid-template-columns:1fr}.stepper{flex:1;justify-content:space-between}.stepper input{width:auto;max-width:10em}}
+</style>`+'<ha-card><h2>'+escapeBills(this.titleText || 'Household bills')+'</h2><div role="alert">'+escapeBills(this.error)+'</div>'+(this.data?(this.mode?this.form():this.overview()):'<button data-action="refresh">Load bills</button>')+'</ha-card>';
     this.updatePreview();
   }
   async clickAction(e){
     const target=e.target.closest('[data-action]');if(!target||this.busy)return;
     const action=target.dataset.action;
+    if(action==='prev'||action==='next'){
+      const [year,month]=this.period.split('-').map(Number);
+      const stride=this.view==='month'?1:12;
+      const index=year*12+month-1+(action==='prev'?-stride:stride);
+      const nextYear=Math.floor(index/12);
+      if(nextYear<1||nextYear>9999)return;
+      this.period=String(nextYear).padStart(4,'0')+'-'+String(index%12+1).padStart(2,'0');
+      this.render();
+      this.root.querySelector(`[data-action="${action}"]`)?.focus();
+      return;
+    }
     if(action==='add-payer'||action==='drop-payer'){
-      if(action==='add-payer')this.root.querySelector('[data-payers]').insertAdjacentHTML('beforeend',this.payerRow());
+      if(action==='prev'||action==='next'){
+      const [year,month]=this.period.split('-').map(Number);
+      const stride=this.view==='month'?1:12;
+      const index=year*12+month-1+(action==='prev'?-stride:stride);
+      const nextYear=Math.floor(index/12);
+      if(nextYear<1||nextYear>9999)return;
+      this.period=String(nextYear).padStart(4,'0')+'-'+String(index%12+1).padStart(2,'0');
+      this.render();
+      this.root.querySelector(`[data-action="${action}"]`)?.focus();
+      return;
+    }
+    if(action==='add-payer' )this.root.querySelector('[data-payers]').insertAdjacentHTML('beforeend',this.payerRow());
       else target.closest('.payer-row').remove();
       this.updatePreview();
       return;
